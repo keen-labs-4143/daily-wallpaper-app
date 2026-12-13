@@ -27,8 +27,8 @@ Developer date overrides must remain active through Android background/resume un
 
 **How to apply:** Treat a resume or WebView recreation as distinct from clearing the override. Keep any retention developer-only and preserve real-date refresh when no override is active.
 
-Phase 7 explicitly allows manual native Home/Lock/Both wallpaper setting. The native operation must be reusable by future Phase 10 automatic updates, but background scheduling remains out of scope.
+Phase 7 manual native Home/Lock/Both wallpaper setting passed on the user's Android device. The native WallpaperService remains reusable for future Phase 10 automatic updates; background scheduling stays out of scope until requested.
 
-**Why:** The user explicitly requested the reusable-service boundary rather than a manual-only Activity implementation.
+**Why:** The user confirmed Phase 7 core functionality passed on Android and explicitly requested the reusable-service boundary rather than a manual-only Activity implementation.
 
 **How to apply:** Keep native wallpaper application independent of Capacitor and screen UI. Add no automatic/background caller until that phase is requested.
