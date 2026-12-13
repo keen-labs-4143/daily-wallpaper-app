@@ -13,16 +13,39 @@ export interface WallpaperSetResult {
 }
 
 export interface NativeWallpaperBridge {
-  setWallpaper(options: { assetPath: string; target: WallpaperTarget }): Promise<WallpaperSetResult>;
+  setWallpaper(options: {
+    assetPath: string;
+    target: WallpaperTarget;
+    imageUrl?: string;
+  }): Promise<WallpaperSetResult>;
 }
 
-// Shared JS entry point. The native service reads the original bundled asset;
-// no thumbnail, canvas resize, base64 conversion, or remote fetch is involved.
+function isRemoteHttpsUrl(value: unknown): value is string {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    const parsed = new URL(value.trim());
+    return (
+      parsed.protocol === "https:" ||
+      (parsed.protocol === "http:" &&
+        (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1"))
+    );
+  } catch {
+    return false;
+  }
+}
+
+// Shared JS entry point. For bundled wallpapers, Android reads the original
+// bundled asset directly. For hosted wallpapers, Android caches and applies
+// the full-resolution HTTPS image in app-private storage.
 export function createWallpaperSetter(
   bridge: NativeWallpaperBridge,
   isSupported: () => boolean,
 ) {
-  return async (assetPath: string, target: WallpaperTarget): Promise<WallpaperSetResult> => {
+  return async (
+    assetPath: string,
+    target: WallpaperTarget,
+    imageUrl?: string,
+  ): Promise<WallpaperSetResult> => {
     if (!isSupported()) {
       throw new Error("Wallpaper setting requires the Android app with the native wallpaper plugin installed.");
     }
@@ -32,7 +55,14 @@ export function createWallpaperSetter(
     if (!/^wallpapers\/[a-z0-9][a-z0-9-]*\.(webp|jpg|jpeg|png)$/.test(assetPath)) {
       throw new Error("The selected wallpaper does not have a valid bundled image.");
     }
-    const result = await bridge.setWallpaper({ assetPath, target });
+    const options: { assetPath: string; target: WallpaperTarget; imageUrl?: string } = {
+      assetPath,
+      target,
+    };
+    if (isRemoteHttpsUrl(imageUrl)) {
+      options.imageUrl = imageUrl.trim();
+    }
+    const result = await bridge.setWallpaper(options);
     if (result.applied !== true || result.target !== target ||
         !Number.isInteger(result.wallpaperId) || result.wallpaperId <= 0) {
       throw new Error("Android did not confirm that the wallpaper was applied.");

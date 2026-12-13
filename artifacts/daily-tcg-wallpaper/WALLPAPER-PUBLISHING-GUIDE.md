@@ -173,3 +173,43 @@ Before building a release APK/AAB, always switch back to the release bundle (whi
 ```bash
 pnpm --filter @workspace/daily-tcg-wallpaper run cap:build
 ```
+
+---
+
+## Stage 2: Publishing to Cloudflare Pages (No Android Rebuild Needed)
+
+Once your Android app is built with `VITE_WALLPAPER_FEED_URL` pointing to your Cloudflare Pages `feed.json`, you can publish new wallpapers without rebuilding or reinstalling the app.
+
+### One-Time Cloudflare Pages Setup
+
+1. Log in to Cloudflare Dashboard → **Workers & Pages** → **Create** → **Pages** → **Connect to Git**.
+2. Select repository **`keen-labs-4143/daily-wallpaper-app`**.
+3. Configure the build settings:
+   - **Production branch**: `main`
+   - **Root directory**: *(leave blank / `/`)*
+   - **Build command**: *(leave blank)*
+   - **Build output directory**: `hosted-content`
+4. Deploy. Cloudflare assigns a public HTTPS URL like `https://<your-project>.pages.dev`.
+5. Verify `https://<your-project>.pages.dev/feed.json` loads in a browser.
+6. Set `VITE_WALLPAPER_FEED_URL=https://<your-project>.pages.dev/feed.json` in `artifacts/daily-tcg-wallpaper/.env` (or in your build environment), then build and install the Android app once.
+
+### Ongoing Hosted Publishing Workflow
+
+1. Place your new prepared wallpaper images in `artifacts/daily-tcg-wallpaper/public/wallpapers/`.
+2. Add their records to `artifacts/daily-tcg-wallpaper/src/data/wallpapers.json` with unique IDs and `YYYY-MM-DD` publication dates.
+   - Set `"isPublished": false` for drafts you are not ready to deploy yet.
+3. Generate and validate the public Cloudflare Pages folder:
+   ```bash
+   pnpm --filter @workspace/daily-tcg-wallpaper run prepare:hosted-feed
+   ```
+   This script:
+   - Validates all source records and image headers.
+   - Excludes all `"isPublished": false` draft records and draft images.
+   - Syncs published images into `hosted-content/wallpapers/` and writes `hosted-content/feed.json` + `hosted-content/_headers`.
+   - Re-validates the generated `hosted-content/` output.
+4. Commit and push `artifacts/daily-tcg-wallpaper/src/data/wallpapers.json`, `artifacts/daily-tcg-wallpaper/public/wallpapers/`, and `hosted-content/` to `main` on GitHub.
+5. Cloudflare Pages automatically deploys the updated `hosted-content/` folder within ~1 minute.
+6. Open or resume the existing Android app—eligible new wallpapers appear automatically without reinstalling.
+
+> **Note on future-dated wallpapers**: The app hides future-dated wallpapers until their `dateAvailable` arrives on the user's device. Because Cloudflare Pages serves static public files, future-dated images and metadata already pushed to `hosted-content/` are technically reachable by direct URL if someone guesses them. Keep unreleased drafts marked `"isPublished": false` until you are ready for them to be deployed.
+

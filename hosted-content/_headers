@@ -1,0 +1,8 @@
+# Public read-only wallpaper feed hosted on Cloudflare Pages
+/feed.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=300, must-revalidate
+
+/wallpapers/*
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=31536000, immutable

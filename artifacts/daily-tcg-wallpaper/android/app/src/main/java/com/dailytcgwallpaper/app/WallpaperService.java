@@ -4,6 +4,8 @@ import android.app.WallpaperManager;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 
@@ -49,6 +51,15 @@ public final class WallpaperService {
         }
         // Capacitor sync copies the original feed assets under assets/public.
         try (InputStream stream = context.getAssets().open("public/" + assetPath)) {
+            return apply(stream, target);
+        }
+    }
+
+    public int applyFile(File imageFile, Target target) throws IOException {
+        if (imageFile == null || !imageFile.isFile() || imageFile.length() == 0) {
+            throw new IOException("Cached wallpaper image file is missing or empty.");
+        }
+        try (InputStream stream = new FileInputStream(imageFile)) {
             return apply(stream, target);
         }
     }

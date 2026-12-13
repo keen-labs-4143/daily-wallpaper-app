@@ -5,6 +5,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
 import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -17,6 +18,7 @@ public class NativeWallpaperPlugin extends Plugin {
     @PluginMethod
     public void setWallpaper(PluginCall call) {
         final String assetPath = call.getString("assetPath");
+        final String imageUrl = call.getString("imageUrl");
         final WallpaperService.Target target;
         try {
             target = WallpaperService.Target.fromValue(call.getString("target"));
@@ -27,7 +29,14 @@ public class NativeWallpaperPlugin extends Plugin {
         try {
             executor.execute(() -> {
                 try {
-                    int wallpaperId = new WallpaperService(getContext()).applyAsset(assetPath, target);
+                    WallpaperService service = new WallpaperService(getContext());
+                    int wallpaperId;
+                    if (WallpaperCache.isAllowedRemoteUrl(imageUrl)) {
+                        File cachedFile = new WallpaperCache(getContext()).getOrDownload(imageUrl);
+                        wallpaperId = service.applyFile(cachedFile, target);
+                    } else {
+                        wallpaperId = service.applyAsset(assetPath, target);
+                    }
                     JSObject result = new JSObject();
                     result.put("applied", true);
                     result.put("target", target.value);

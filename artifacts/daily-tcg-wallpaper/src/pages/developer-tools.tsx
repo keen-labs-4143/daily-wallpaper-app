@@ -2,12 +2,12 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { useLocation } from "wouter";
 import { Capacitor } from "@capacitor/core";
 import { MobileContainer } from "@/components/layout/mobile-container";
-import { LOCAL_WALLPAPERS } from "@/data/local-wallpapers";
 import { localDateStore } from "@/lib/local-date-store";
 import { getLocalDateKey, selectWallpaperForDate } from "@/lib/wallpaper";
 import { getCurrentNotificationContent } from "@/lib/notification-content";
 import { hasNotificationPermission, scheduleTestNotification } from "@/lib/notifications";
 import { useSettings } from "@/hooks/use-settings";
+import { useWallpaperFeedSnapshot, wallpaperFeedStore } from "@/hooks/use-wallpaper-feed";
 
 const fieldClass = "rounded-xl border border-white/10 bg-white/[0.05] p-3 text-sm text-white";
 const buttonClass = `${fieldClass} hover:bg-white/10 disabled:opacity-35 disabled:cursor-not-allowed`;
@@ -15,6 +15,8 @@ const buttonClass = `${fieldClass} hover:bg-white/10 disabled:opacity-35 disable
 export default function DeveloperTools() {
   const [, navigate] = useLocation();
   const { settings } = useSettings();
+  const feedSnapshot = useWallpaperFeedSnapshot();
+  const allWallpapers = feedSnapshot.wallpapers;
   const effectiveKey = useSyncExternalStore(localDateStore.subscribe, localDateStore.getSnapshot);
   const override = useSyncExternalStore(localDateStore.subscribe, localDateStore.getOverride);
   const [customDate, setCustomDate] = useState(override ?? effectiveKey);
@@ -22,9 +24,9 @@ export default function DeveloperTools() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const effectiveDate = localDateStore.getEffectiveDate();
-  const selected = selectWallpaperForDate(LOCAL_WALLPAPERS, effectiveDate);
-  const content = getCurrentNotificationContent(LOCAL_WALLPAPERS, effectiveDate);
-  const feedDates = [...new Set(LOCAL_WALLPAPERS.map(w => w.dateAvailable))].sort();
+  const selected = selectWallpaperForDate(allWallpapers, effectiveDate);
+  const content = getCurrentNotificationContent(allWallpapers, effectiveDate);
+  const feedDates = [...new Set(allWallpapers.map(w => w.dateAvailable))].sort();
   const eligible = Boolean(selected?.isPublished && selected.dateAvailable <= effectiveKey);
   const reason = !selected
     ? "No eligible published wallpaper. Today shows its empty state; notifications use generic copy."
@@ -76,7 +78,7 @@ export default function DeveloperTools() {
         setMessage("Android notification permission is blocked. Nothing scheduled.");
         return;
       }
-      const result = await scheduleTestNotification(LOCAL_WALLPAPERS, 10);
+      const result = await scheduleTestNotification(allWallpapers, 10);
       setMessage(result.scheduled
         ? `Scheduled in 10 seconds: #${result.content.wallpaperId ?? "none"} — ${result.content.title}`
         : "No notification was scheduled. Check Android permission.");
@@ -129,6 +131,8 @@ export default function DeveloperTools() {
           <h2 className="font-semibold text-white">Live selection diagnostics</h2>
           <dl className="space-y-2 text-sm">
             {[
+              ["Feed source", feedSnapshot.source === "remote" ? "Hosted (live)" : feedSnapshot.source === "cached" ? "Hosted (cached)" : "Bundled fallback"],
+              ["Feed records", String(allWallpapers.length)],
               ["Actual device date", getLocalDateKey(localDateStore.getDeviceDate())],
               ["Effective date", effectiveKey],
               ["Override", override ?? "None — real device date"],
@@ -144,6 +148,19 @@ export default function DeveloperTools() {
             ))}
           </dl>
           <p className="text-xs leading-relaxed text-white/60" data-testid="selection-reason">{reason}</p>
+          {feedSnapshot.feedUrl && (
+            <button
+              className={`${buttonClass} w-full`}
+              disabled={feedSnapshot.isRefreshing}
+              onClick={() => void wallpaperFeedStore.refresh({ force: true }).then(snap => {
+                setMessage(snap.lastError
+                  ? `Hosted feed refresh failed (${snap.lastError}). Using ${snap.source} catalog.`
+                  : `Hosted feed synced (${snap.wallpapers.length} published records).`);
+              })}
+            >
+              {feedSnapshot.isRefreshing ? "Refreshing hosted feed…" : "Refresh hosted feed now"}
+            </button>
+          )}
         </section>
 
         <section className="rounded-2xl bg-[#1c1c20] p-4 space-y-3">

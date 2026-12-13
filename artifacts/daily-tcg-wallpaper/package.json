@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --config vite.config.ts --host 0.0.0.0",
     "validate:wallpapers": "node scripts/validate-wallpaper-feed.mjs",
+    "prepare:hosted-feed": "node scripts/prepare-hosted-feed.mjs",
     "build": "pnpm run validate:wallpapers && vite build --config vite.config.ts",
     "build:developer": "pnpm run validate:wallpapers && vite build --config vite.config.ts --mode developer",
     "serve": "vite preview --config vite.config.ts --host 0.0.0.0",

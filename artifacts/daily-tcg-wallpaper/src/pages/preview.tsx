@@ -11,6 +11,7 @@ import { Capacitor } from "@capacitor/core";
 import { Filesystem, Directory } from "@capacitor/filesystem";
 import { setWallpaper } from "@/lib/wallpaper-native";
 import { WALLPAPER_TARGETS, type WallpaperTarget } from "@/lib/wallpaper-setting";
+import { wallpaperImageCache } from "@/lib/image-cache";
 import { formatWallpaperDate } from "@/lib/wallpaper";
 import { useFavorites } from "@/hooks/use-favorites";
 import { useWallpaperFeed } from "@/hooks/use-wallpaper-feed";
@@ -87,13 +88,10 @@ export default function Preview() {
   const handleSave = async () => {
     if (!wallpaper?.imageUrl || isSaving) return;
     setIsSaving(true);
-    const filename = `wallpaper-${wallpaper.id}.webp`;
+    const ext = wallpaper.imagePath.split(".").pop() || "webp";
+    const filename = `wallpaper-${wallpaper.id}.${ext}`;
     try {
-      const response = await fetch(wallpaper.imageUrl);
-      if (!response.ok) {
-        throw new Error(`Image request returned HTTP ${response.status}`);
-      }
-      const blob = await response.blob();
+      const blob = await wallpaperImageCache.getFullResolutionBlob(wallpaper.imageUrl);
 
       if (Capacitor.isNativePlatform()) {
         const base64 = await blobToBase64(blob);
@@ -137,9 +135,9 @@ export default function Preview() {
     settingInFlight.current = true;
     setIsSetting(true);
     try {
-      // Capture the selected record's original asset, not a date-based reselection
-      // or the scaled image shown by the Preview element.
-      await setWallpaper(wallpaper.imagePath, target);
+      // Capture the selected record's original asset (and hosted URL when remote),
+      // not a date-based reselection or scaled preview element.
+      await setWallpaper(wallpaper.imagePath, target, wallpaper.imageUrl);
       setSetWallpaperOpen(false);
       toast({
         title: "Wallpaper set",
