@@ -194,5 +194,19 @@
     "mood": "Warm",
     "style": "Cinematic",
     "isPublished": true
+  },
+  {
+    "id": 115,
+    "title": "Live Feed Test 115",
+    "description": "Temporary test wallpaper verifying live Cloudflare Pages delivery without an Android rebuild.",
+    "imagePath": "wallpapers/live-feed-test-115.webp",
+    "dateAvailable": "2026-12-13",
+    "artist": "Live Feed Test",
+    "source": "Daily TCG Studio",
+    "credit": "Temporary live feed verification image",
+    "collection": "Hosted Feed Verification",
+    "mood": "Vibrant",
+    "style": "Holographic",
+    "isPublished": true
   }
 ]
