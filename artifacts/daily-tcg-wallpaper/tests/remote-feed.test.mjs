@@ -115,13 +115,13 @@ test("remote feed fetches over HTTPS, resolves image URLs, filters drafts, and r
 
   // Starts immediately with bundled fallback before first network fetch
   assert.equal(store.getSnapshot().source, "bundled");
-  assert.equal(store.getWallpapers().length, 14);
+  assert.equal(store.getWallpapers().length, bundledFeed.length);
 
   const afterFirst = await store.refresh();
   assert.equal(fetchCalls, 1);
   assert.equal(afterFirst.source, "remote");
   // Draft record 202 must be excluded even if present in remote JSON
-  assert.equal(afterFirst.wallpapers.length, 16);
+  assert.equal(afterFirst.wallpapers.length, bundledFeed.length + 2);
   assert.equal(afterFirst.wallpapers.some((w) => w.id === 202), false);
 
   const hosted201 = afterFirst.wallpapers.find((w) => w.id === 201);
@@ -169,7 +169,7 @@ test("3-tier offline fallback preserves cached hosted feed on network/JSON failu
   });
   await uncachedStore.refresh({ force: true });
   assert.equal(uncachedStore.getSnapshot().source, "bundled");
-  assert.equal(uncachedStore.getWallpapers().length, 14);
+  assert.equal(uncachedStore.getWallpapers().length, bundledFeed.length);
 
   // Seed a valid cached hosted feed
   const storage = memoryStorage({
@@ -189,16 +189,16 @@ test("3-tier offline fallback preserves cached hosted feed on network/JSON failu
     fetchImpl: async () => new Response(JSON.stringify({ broken: true }), { status: 200 }),
   });
   assert.equal(cachedStore.getSnapshot().source, "cached");
-  assert.equal(cachedStore.getWallpapers().length, 15);
+  assert.equal(cachedStore.getWallpapers().length, bundledFeed.length + 1);
   assert.ok(cachedStore.getWallpapers().some((w) => w.id === 301));
 
   await cachedStore.refresh({ force: true });
   assert.equal(cachedStore.getSnapshot().source, "cached");
-  assert.equal(cachedStore.getWallpapers().length, 15);
+  assert.equal(cachedStore.getWallpapers().length, bundledFeed.length + 1);
   assert.ok(cachedStore.getSnapshot().lastError?.includes("failed validation"));
   // Verify storage was not corrupted
   const stillCached = JSON.parse(storage.getItem(HOSTED_FEED_CACHE_KEY));
-  assert.equal(stillCached.records.length, 15);
+  assert.equal(stillCached.records.length, bundledFeed.length + 1);
 });
 
 test("image cache validates magic bytes, deduplicates downloads, serves offline cache, and enforces maxEntries", async () => {

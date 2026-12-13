@@ -9,11 +9,9 @@ import {
   getAvailableWallpapers,
   type WallpaperRecord,
 } from "@/lib/wallpaper";
+import { getConfiguredHostedFeedUrl } from "@/lib/auto-wallpaper";
 
-const configuredFeedUrl =
-  typeof import.meta.env?.VITE_WALLPAPER_FEED_URL === "string"
-    ? import.meta.env.VITE_WALLPAPER_FEED_URL.trim() || null
-    : null;
+const configuredFeedUrl = getConfiguredHostedFeedUrl();
 
 export const wallpaperFeedStore = createWallpaperFeedStore({
   feedUrl: configuredFeedUrl,

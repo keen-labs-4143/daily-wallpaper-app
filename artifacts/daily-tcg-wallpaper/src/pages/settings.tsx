@@ -16,6 +16,17 @@ import {
 } from "@/lib/notifications";
 import { useWallpaperFeed } from "@/hooks/use-wallpaper-feed";
 import { DEVELOPER_TOOLS_ENABLED } from "@/lib/developer-tools";
+import {
+  computeNextPlannedUpdateDate,
+  formatPlannedUpdateTimestamp,
+  resolveWallpaperTarget,
+  type AutoWallpaperStatus,
+} from "@/lib/auto-wallpaper-schedule";
+import {
+  getAutoWallpaperStatus,
+  isNativeAutoWallpaperSupported,
+  syncAutoWallpaperSettings,
+} from "@/lib/auto-wallpaper";
 
 type NotificationPermissionStatus =
   | "checking"
@@ -60,33 +71,43 @@ function Row({
   );
 }
 
-function formatTime(timeStr: string): string {
-  const [h, m] = timeStr.split(":").map(Number);
-  const d = new Date();
-  d.setHours(h, m, 0, 0);
-  return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-}
-
-function computeNextUpdate(frequency: UpdateFrequency, timeStr: string): string {
-  const [h, m] = timeStr.split(":").map(Number);
-  const now = new Date();
-  const t = new Date();
-
-  if (frequency === "daily") {
-    t.setHours(h, m, 0, 0);
-    if (t <= now) t.setDate(t.getDate() + 1);
-  } else if (frequency === "weekly") {
-    t.setDate(t.getDate() + 7);
-    t.setHours(h, m, 0, 0);
-  } else {
-    // monthly: 1st of next month
-    t.setMonth(t.getMonth() + 1, 1);
-    t.setHours(h, m, 0, 0);
+function getNextUpdateDisplay(
+  settings: {
+    autoUpdate: boolean;
+    setHome: boolean;
+    setLock: boolean;
+    updateFrequency: UpdateFrequency;
+    updateTime: string;
+  },
+  nativeStatus: AutoWallpaperStatus | null,
+): { label: string; detail: string | null } {
+  if (!settings.autoUpdate) {
+    return {
+      label: "Disabled",
+      detail: "Turn on Automatic wallpaper update to schedule background changes.",
+    };
   }
-
-  const date = t.toLocaleDateString("en-US", { month: "long", day: "numeric" });
-  const time = t.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return `${date} at ${time}`;
+  const target = resolveWallpaperTarget(settings.setHome, settings.setLock);
+  if (!target) {
+    return {
+      label: "Select Home or Lock Screen",
+      detail: "Choose at least one destination above to schedule updates.",
+    };
+  }
+  if (nativeStatus?.nextPlannedAt) {
+    return {
+      label: formatPlannedUpdateTimestamp(nativeStatus.nextPlannedAt),
+      detail: "Planned local time · Android runs background updates on a best-effort schedule.",
+    };
+  }
+  const fallbackDate = computeNextPlannedUpdateDate({
+    frequency: settings.updateFrequency,
+    updateTime: settings.updateTime,
+  });
+  return {
+    label: formatPlannedUpdateTimestamp(fallbackDate.getTime()),
+    detail: "Planned local time · Android runs background updates on a best-effort schedule.",
+  };
 }
 
 export default function Settings() {
@@ -97,6 +118,35 @@ export default function Settings() {
   const [notificationBusy, setNotificationBusy] = useState(false);
   const [notificationPermission, setNotificationPermission] =
     useState<NotificationPermissionStatus>("checking");
+  const [autoStatus, setAutoStatus] = useState<AutoWallpaperStatus | null>(null);
+
+  useEffect(() => {
+    if (!isNativeAutoWallpaperSupported()) return;
+    let cancelled = false;
+    void syncAutoWallpaperSettings(settings)
+      .then((status) => {
+        if (!cancelled && status) setAutoStatus(status);
+      })
+      .catch(() => {
+        void getAutoWallpaperStatus()
+          .then((status) => {
+            if (!cancelled && status) setAutoStatus(status);
+          })
+          .catch(() => {});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    settings.autoUpdate,
+    settings.setHome,
+    settings.setLock,
+    settings.updateFrequency,
+    settings.updateTime,
+    settings.notifications,
+  ]);
+
+  const nextUpdate = getNextUpdateDisplay(settings, autoStatus);
 
   const reconcileNotificationPermission = useCallback(async () => {
     if (!Capacitor.isNativePlatform()) {
@@ -265,7 +315,7 @@ export default function Settings() {
               >
                 <span className="block text-white font-medium text-[15px]">Developer tools</span>
                 <span className="block text-white/45 text-xs mt-0.5">
-                  Developer bundle · Phase 6 date testing
+                  Developer bundle · Date, hosted feed &amp; background update testing
                 </span>
               </button>
             </Card>
@@ -365,15 +415,27 @@ export default function Settings() {
               />
             </div>
 
-            {/* Next update */}
-            <div className="flex items-center justify-between px-4 py-3 mx-0 mb-3 border-t border-white/[0.06]">
-              <p className="text-white/40 text-[13px]">Next update</p>
-              <p className="text-white/40 text-[13px]">
-                {computeNextUpdate(settings.updateFrequency, settings.updateTime)}
-              </p>
-            </div>
-
+            {/* Next planned update — always visible so disabled state is clear */}
             </div>{/* end auto-update dependent section */}
+            <div className="px-4 py-3 border-t border-white/[0.06]">
+              <div className="flex items-center justify-between gap-4">
+                <p className="text-white/50 text-[13px]">Next planned update</p>
+                <p
+                  className={cn(
+                    "text-[13px] font-medium text-right",
+                    settings.autoUpdate ? "text-white/80" : "text-white/40"
+                  )}
+                  data-testid="next-planned-update"
+                >
+                  {nextUpdate.label}
+                </p>
+              </div>
+              {nextUpdate.detail && (
+                <p className="text-white/35 text-[11px] mt-1 leading-snug">
+                  {nextUpdate.detail}
+                </p>
+              )}
+            </div>
           </Card>
 
           {/* Card 2 — Automatic wallpaper download */}

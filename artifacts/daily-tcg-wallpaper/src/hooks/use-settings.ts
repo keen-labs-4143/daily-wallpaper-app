@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useSyncExternalStore } from "react";
+import type { UpdateFrequency } from "@/lib/auto-wallpaper-schedule";
+
+export type { UpdateFrequency };
 
 const STORAGE_KEY = "dtcg:settings";
-
-export type UpdateFrequency = "daily" | "weekly" | "monthly";
 
 export interface AppSettings {
   autoUpdate: boolean;
@@ -42,15 +43,40 @@ function persist(s: AppSettings): void {
   }
 }
 
+let currentSettings: AppSettings = load();
+const listeners = new Set<() => void>();
+
+function notify() {
+  listeners.forEach((listener) => listener());
+}
+
+export const settingsStore = {
+  getSnapshot(): AppSettings {
+    return currentSettings;
+  },
+  subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  },
+  set<K extends keyof AppSettings>(key: K, value: AppSettings[K]): AppSettings {
+    const next = { ...currentSettings, [key]: value };
+    currentSettings = next;
+    persist(next);
+    notify();
+    return next;
+  },
+};
+
 export function useSettings() {
-  const [settings, setSettings] = useState<AppSettings>(load);
+  const settings = useSyncExternalStore(
+    settingsStore.subscribe,
+    settingsStore.getSnapshot,
+  );
 
   function set<K extends keyof AppSettings>(key: K, value: AppSettings[K]) {
-    setSettings((prev) => {
-      const next = { ...prev, [key]: value };
-      persist(next);
-      return next;
-    });
+    settingsStore.set(key, value);
   }
 
   return { settings, set };

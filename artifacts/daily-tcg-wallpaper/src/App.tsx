@@ -19,6 +19,7 @@ import {
   cancelNotifications,
   hasNotificationPermission,
 } from "@/lib/notifications";
+import { syncAutoWallpaperSettings } from "@/lib/auto-wallpaper";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -87,11 +88,48 @@ function NotificationBridge() {
   return null;
 }
 
+function AutoWallpaperSyncBridge() {
+  const { settings } = useSettings();
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    const sync = () => {
+      void syncAutoWallpaperSettings(settings).catch((error) => {
+        console.error("[auto-wallpaper] Native schedule sync failed", { error });
+      });
+    };
+
+    sync();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        sync();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [
+    settings.autoUpdate,
+    settings.setHome,
+    settings.setLock,
+    settings.updateFrequency,
+    settings.updateTime,
+    settings.notifications,
+  ]);
+
+  return null;
+}
+
 function Router() {
   return (
     <>
       <RouteGuard />
       <NotificationBridge />
+      <AutoWallpaperSyncBridge />
       <Switch>
         <Route path="/" component={Onboarding} />
         <Route path="/today" component={Today} />

@@ -50,7 +50,40 @@ public final class WallpaperCache {
         }
     }
 
+    public static final class FetchResult {
+        public final File file;
+        public final boolean fromCache;
+
+        public FetchResult(File file, boolean fromCache) {
+            this.file = file;
+            this.fromCache = fromCache;
+        }
+    }
+
+    public File getCachedIfValid(String imageUrl) {
+        if (!isAllowedRemoteUrl(imageUrl)) {
+            return null;
+        }
+        String normalizedUrl = imageUrl.trim();
+        synchronized (DOWNLOAD_LOCK) {
+            File targetFile = new File(cacheDir, cacheKeyForUrl(normalizedUrl));
+            try {
+                if (targetFile.isFile() && targetFile.length() > 0 && hasValidImageHeader(targetFile)) {
+                    targetFile.setLastModified(System.currentTimeMillis());
+                    return targetFile;
+                }
+            } catch (IOException ignored) {
+                return null;
+            }
+            return null;
+        }
+    }
+
     public File getOrDownload(String imageUrl) throws IOException {
+        return getOrDownloadWithSource(imageUrl).file;
+    }
+
+    public FetchResult getOrDownloadWithSource(String imageUrl) throws IOException {
         if (!isAllowedRemoteUrl(imageUrl)) {
             throw new IllegalArgumentException("Hosted wallpaper URL must use HTTPS.");
         }
@@ -64,7 +97,7 @@ public final class WallpaperCache {
             if (targetFile.isFile() && targetFile.length() > 0 && hasValidImageHeader(targetFile)) {
                 // Touch modified time for LRU retention.
                 targetFile.setLastModified(System.currentTimeMillis());
-                return targetFile;
+                return new FetchResult(targetFile, true);
             }
             if (targetFile.exists()) {
                 targetFile.delete();
@@ -80,7 +113,7 @@ public final class WallpaperCache {
                     throw new IOException("Could not save downloaded wallpaper to cache.");
                 }
                 pruneCache(targetFile);
-                return targetFile;
+                return new FetchResult(targetFile, false);
             } finally {
                 if (tempFile.exists()) {
                     tempFile.delete();

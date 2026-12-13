@@ -49,8 +49,8 @@ test("current bundled wallpapers.json passes validation cleanly", () => {
   const result = validateWallpaperFeed(realFeed, { publicDir: realPublicDir });
   assert.equal(result.valid, true, result.errors.join("\n"));
   assert.equal(result.summary.total, realFeed.length);
-  assert.equal(result.summary.published, 14);
-  assert.equal(result.summary.unpublished, 0);
+  assert.equal(result.summary.published, realFeed.filter((r) => r.isPublished).length);
+  assert.equal(result.summary.unpublished, realFeed.filter((r) => !r.isPublished).length);
 });
 
 test("pipeline validates and schedules more than 30 wallpapers without disturbing existing records", () => {
@@ -62,16 +62,18 @@ test("pipeline validates and schedules more than 30 wallpapers without disturbin
     ),
   );
   const largeFeed = [...realFeed, ...extraRecords];
-  assert.equal(largeFeed.length, 38);
+  const expectedTotal = realFeed.length + 24;
+  const expectedPublished = realFeed.filter((r) => r.isPublished).length + 21;
+  assert.equal(largeFeed.length, expectedTotal);
 
   const validation = validateWallpaperFeed(largeFeed, { publicDir: realPublicDir });
   assert.equal(validation.valid, true, validation.errors.join("\n"));
-  assert.equal(validation.summary.total, 38);
-  assert.equal(validation.summary.published, 35);
+  assert.equal(validation.summary.total, expectedTotal);
+  assert.equal(validation.summary.published, expectedPublished);
   assert.equal(validation.summary.unpublished, 3);
 
   const normalized = createLocalWallpaperFeed(largeFeed, "/");
-  assert.equal(normalized.length, 38);
+  assert.equal(normalized.length, expectedTotal);
 
   // Earlier existing records remain unaffected
   assert.equal(selectWallpaperForDate(normalized, new Date("2026-09-01T12:00:00"))?.id, 101);
