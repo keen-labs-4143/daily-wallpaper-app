@@ -6,8 +6,9 @@ import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
 /**
- * Android WorkManager Worker that performs background automatic wallpaper updates
- * independently of the React UI and reschedules the next occurrence cleanly.
+ * Android WorkManager fallback Worker that handles network feed checks,
+ * uncached image downloads, and exponential-backoff retries when delegated
+ * by WallpaperAlarmReceiver, then re-arms the next while-idle production alarm.
  */
 public final class AutoWallpaperWorker extends Worker {
     private static final int MAX_RETRY_ATTEMPTS = 3;
@@ -25,15 +26,15 @@ public final class AutoWallpaperWorker extends Worker {
         AutoWallpaperRunner.RunResult runResult = AutoWallpaperRunner.run(
             getApplicationContext(),
             isDevTest,
-            allowReapply
+            allowReapply,
+            true,
+            AutoWallpaperRunner.SOURCE_WORKMANAGER_FALLBACK
         );
 
         if (!isDevTest && runResult.retryable && getRunAttemptCount() < MAX_RETRY_ATTEMPTS) {
             return Result.retry();
         }
 
-        // For production schedules, always enqueue the next planned run strictly after now
-        // so DST, timezone, weekly, and shorter-month rules stay accurate with zero duplicates.
         if (!isDevTest) {
             AutoWallpaperScheduler.syncSchedule(getApplicationContext());
         }

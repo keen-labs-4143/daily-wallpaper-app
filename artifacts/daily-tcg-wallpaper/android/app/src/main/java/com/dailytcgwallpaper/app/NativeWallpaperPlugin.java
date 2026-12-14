@@ -127,7 +127,9 @@ public class NativeWallpaperPlugin extends Plugin {
                     AutoWallpaperRunner.RunResult runResult = AutoWallpaperRunner.run(
                         getContext(),
                         true,
-                        allowReapply
+                        allowReapply,
+                        true,
+                        AutoWallpaperRunner.SOURCE_DEV_MANUAL
                     );
                     JSObject result = new JSObject();
                     result.put("applied", runResult.applied);
@@ -136,6 +138,7 @@ public class NativeWallpaperPlugin extends Plugin {
                     result.put("wallpaperTitle", runResult.wallpaperTitle != null ? runResult.wallpaperTitle : JSONObject.NULL);
                     result.put("target", runResult.target != null ? runResult.target : JSONObject.NULL);
                     result.put("imageSource", runResult.imageSource);
+                    result.put("executionSource", runResult.executionSource);
                     result.put("notificationSent", runResult.notificationSent);
                     result.put("error", runResult.error != null ? runResult.error : JSONObject.NULL);
                     result.put("status", buildStatusPayload());
@@ -198,8 +201,8 @@ public class NativeWallpaperPlugin extends Plugin {
         status.put("updateTime", prefs.getUpdateTime());
         status.put("notificationsEnabled", prefs.isNotificationsEnabled());
         status.put("feedUrl", prefs.getFeedUrl());
-        status.put("jobState", AutoWallpaperScheduler.getJobState(getContext(), AutoWallpaperScheduler.PRODUCTION_WORK_NAME));
-        status.put("devTestJobState", AutoWallpaperScheduler.getJobState(getContext(), AutoWallpaperScheduler.DEV_TEST_WORK_NAME));
+        status.put("jobState", AutoWallpaperScheduler.getProductionScheduleState(getContext()));
+        status.put("devTestJobState", AutoWallpaperScheduler.getDevTestScheduleState(getContext()));
         status.put("nextPlannedAt", prefs.getNextPlannedAt() > 0 ? prefs.getNextPlannedAt() : null);
         status.put("lastAttemptAt", prefs.getLastAttemptAt() > 0 ? prefs.getLastAttemptAt() : null);
         status.put("lastAttemptResult", prefs.getLastAttemptResult());
@@ -208,6 +211,7 @@ public class NativeWallpaperPlugin extends Plugin {
         status.put("lastAppliedWallpaperTitle", prefs.getLastAppliedWallpaperTitle());
         status.put("lastAppliedTarget", prefs.getLastAppliedTarget());
         status.put("lastImageSource", prefs.getLastImageSource());
+        status.put("lastExecutionSource", prefs.getLastExecutionSource());
         status.put("lastError", prefs.getLastError());
         return status;
     }

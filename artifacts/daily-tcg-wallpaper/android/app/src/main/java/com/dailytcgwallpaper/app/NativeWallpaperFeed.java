@@ -91,6 +91,19 @@ public final class NativeWallpaperFeed {
         );
     }
 
+    public static LoadResult loadLocalOnlyCatalog(AutoWallpaperPreferences prefs) {
+        String feedUrl = prefs.getFeedUrl();
+        String cachedJson = prefs.getCachedFeedJson(feedUrl);
+        List<Record> cachedRecords = parseRecords(cachedJson, feedUrl, true);
+        if (!cachedRecords.isEmpty()) {
+            return new LoadResult(cachedRecords, "cached", null);
+        }
+
+        String bundledJson = prefs.getBundledFeedJson();
+        List<Record> bundledRecords = parseRecords(bundledJson, null, false);
+        return new LoadResult(bundledRecords, "bundled", null);
+    }
+
     public static LoadResult loadCatalog(Context context, AutoWallpaperPreferences prefs) {
         String feedUrl = prefs.getFeedUrl();
         String networkError = null;

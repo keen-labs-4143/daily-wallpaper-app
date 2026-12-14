@@ -9,39 +9,51 @@ import java.util.List;
 
 /**
  * Shared native automatic wallpaper update execution engine.
- * Used directly by WorkManager (background) and Developer Tools Test A (immediate native run).
- * Never launches or depends on the React WebView.
+ * Serialized by RUN_LOCK so AlarmManager and WorkManager can never race,
+ * apply the same wallpaper twice, or emit duplicate notifications.
  */
 public final class AutoWallpaperRunner {
+    public static final String SOURCE_ALARM = "alarm";
+    public static final String SOURCE_WORKMANAGER_FALLBACK = "workmanager_fallback";
+    public static final String SOURCE_DEV_MANUAL = "dev_manual";
+
+    private static final Object RUN_LOCK = new Object();
+
     public static final class RunResult {
         public final boolean applied;
         public final boolean retryable;
+        public final boolean needsWorkManagerFallback;
         public final String resultCode;
         public final int wallpaperId;
         public final String wallpaperTitle;
         public final String target;
         public final String imageSource;
+        public final String executionSource;
         public final boolean notificationSent;
         public final String error;
 
         public RunResult(
             boolean applied,
             boolean retryable,
+            boolean needsWorkManagerFallback,
             String resultCode,
             int wallpaperId,
             String wallpaperTitle,
             String target,
             String imageSource,
+            String executionSource,
             boolean notificationSent,
             String error
         ) {
             this.applied = applied;
             this.retryable = retryable;
+            this.needsWorkManagerFallback = needsWorkManagerFallback;
             this.resultCode = resultCode;
             this.wallpaperId = wallpaperId;
             this.wallpaperTitle = wallpaperTitle;
             this.target = target;
             this.imageSource = imageSource;
+            this.executionSource = executionSource;
             this.notificationSent = notificationSent;
             this.error = error;
         }
@@ -50,131 +62,140 @@ public final class AutoWallpaperRunner {
     private AutoWallpaperRunner() {}
 
     public static RunResult run(Context context, boolean isDevTest, boolean allowReapply) {
-        Context appContext = context.getApplicationContext();
-        AutoWallpaperPreferences prefs = new AutoWallpaperPreferences(appContext);
-        long now = System.currentTimeMillis();
+        return run(context, isDevTest, allowReapply, true, SOURCE_WORKMANAGER_FALLBACK);
+    }
 
-        if (!isDevTest && !prefs.isEnabled()) {
-            prefs.recordSkipped(now, "skipped_disabled", null);
-            return new RunResult(false, false, "skipped_disabled", -1, null, null, "none", false, null);
-        }
+    /**
+     * Executes an automatic wallpaper update.
+     * When allowNetwork is false (lightweight AlarmManager BroadcastReceiver path),
+     * only locally cached or bundled wallpapers are applied; if a remote fetch or
+     * download is needed, needsWorkManagerFallback is returned as true so the caller
+     * delegates network work and retries to WorkManager.
+     */
+    public static RunResult run(
+        Context context,
+        boolean isDevTest,
+        boolean allowReapply,
+        boolean allowNetwork,
+        String executionSource
+    ) {
+        synchronized (RUN_LOCK) {
+            Context appContext = context.getApplicationContext();
+            AutoWallpaperPreferences prefs = new AutoWallpaperPreferences(appContext);
+            long now = System.currentTimeMillis();
+            String sourceTag = executionSource != null ? executionSource : SOURCE_WORKMANAGER_FALLBACK;
 
-        WallpaperService.Target target = prefs.resolveTarget();
-        if (target == null) {
-            String msg = "No wallpaper destination selected (enable Home Screen or Lock Screen).";
-            prefs.recordSkipped(now, "skipped_no_target", msg);
-            return new RunResult(false, false, "skipped_no_target", -1, null, null, "none", false, msg);
-        }
+            if (!isDevTest && !prefs.isEnabled()) {
+                prefs.recordSkipped(now, "skipped_disabled", sourceTag, null);
+                return new RunResult(
+                    false, false, false, "skipped_disabled",
+                    -1, null, null, "none", sourceTag, false, null
+                );
+            }
 
-        String todayDateKey = NativeWallpaperFeed.getLocalDateKey(Calendar.getInstance());
-        NativeWallpaperFeed.LoadResult catalog = NativeWallpaperFeed.loadCatalog(appContext, prefs);
-        List<NativeWallpaperFeed.Record> eligible = NativeWallpaperFeed.getEligibleWallpapers(
-            catalog.records,
-            todayDateKey
-        );
+            WallpaperService.Target target = prefs.resolveTarget();
+            if (target == null) {
+                String msg = "No wallpaper destination selected (enable Home Screen or Lock Screen).";
+                prefs.recordSkipped(now, "skipped_no_target", sourceTag, msg);
+                return new RunResult(
+                    false, false, false, "skipped_no_target",
+                    -1, null, null, "none", sourceTag, false, msg
+                );
+            }
 
-        if (eligible.isEmpty()) {
-            String msg = catalog.networkError != null
-                ? "No eligible wallpaper available (" + catalog.networkError + ")."
-                : "No eligible published wallpaper is available for " + todayDateKey + ".";
-            prefs.recordSkipped(now, "skipped_no_eligible", msg);
-            return new RunResult(
-                false,
-                catalog.networkError != null,
-                "skipped_no_eligible",
-                -1,
-                null,
-                target.value,
-                "none",
-                false,
-                msg
+            String todayDateKey = NativeWallpaperFeed.getLocalDateKey(Calendar.getInstance());
+            NativeWallpaperFeed.LoadResult catalog = allowNetwork
+                ? NativeWallpaperFeed.loadCatalog(appContext, prefs)
+                : NativeWallpaperFeed.loadLocalOnlyCatalog(prefs);
+            List<NativeWallpaperFeed.Record> eligible = NativeWallpaperFeed.getEligibleWallpapers(
+                catalog.records,
+                todayDateKey
             );
-        }
 
-        NativeWallpaperFeed.Record primary = eligible.get(0);
-        if (!allowReapply &&
-            prefs.getLastAppliedWallpaperId() == primary.id &&
-            target.value.equals(prefs.getLastAppliedTarget())) {
-            prefs.recordSkipped(now, "skipped_duplicate", null);
-            precacheNextUpcoming(appContext, catalog.records, todayDateKey);
-            return new RunResult(
-                false,
-                false,
-                "skipped_duplicate",
-                primary.id,
-                primary.title,
-                target.value,
-                prefs.getLastImageSource(),
-                false,
-                null
-            );
-        }
-
-        WallpaperService wallpaperService = new WallpaperService(appContext);
-        WallpaperCache cache = new WallpaperCache(appContext);
-
-        // Attempt to apply the primary eligible wallpaper first (cache-first, then network, then bundled asset).
-        try {
-            ApplyOutcome outcome = applyRecord(appContext, wallpaperService, cache, primary, target);
-            prefs.recordSuccess(
-                now,
-                primary.id,
-                primary.title,
-                todayDateKey,
-                target.value,
-                outcome.imageSource
-            );
-            boolean notified = WallpaperNotificationHelper.notifyWallpaperUpdated(
-                appContext,
-                prefs,
-                primary,
-                target,
-                todayDateKey,
-                isDevTest
-            );
-            precacheNextUpcoming(appContext, catalog.records, todayDateKey);
-            return new RunResult(
-                true,
-                false,
-                "applied",
-                primary.id,
-                primary.title,
-                target.value,
-                outcome.imageSource,
-                notified,
-                null
-            );
-        } catch (IOException primaryError) {
-            // Offline resilience: if the newest hosted image could not be downloaded,
-            // look for the newest eligible wallpaper already available locally (cached or bundled).
-            for (int i = 1; i < eligible.size(); i++) {
-                NativeWallpaperFeed.Record fallback = eligible.get(i);
-                if (!allowReapply &&
-                    prefs.getLastAppliedWallpaperId() == fallback.id &&
-                    target.value.equals(prefs.getLastAppliedTarget())) {
-                    continue;
+            if (eligible.isEmpty()) {
+                if (!allowNetwork) {
+                    // Delegate to WorkManager to fetch the hosted feed over the network.
+                    return new RunResult(
+                        false, false, true, "delegated_to_workmanager",
+                        -1, null, target.value, "none", sourceTag, false, null
+                    );
                 }
+                String msg = catalog.networkError != null
+                    ? "No eligible wallpaper available (" + catalog.networkError + ")."
+                    : "No eligible published wallpaper is available for " + todayDateKey + ".";
+                prefs.recordSkipped(now, "skipped_no_eligible", sourceTag, msg);
+                return new RunResult(
+                    false,
+                    catalog.networkError != null,
+                    false,
+                    "skipped_no_eligible",
+                    -1,
+                    null,
+                    target.value,
+                    "none",
+                    sourceTag,
+                    false,
+                    msg
+                );
+            }
+
+            NativeWallpaperFeed.Record primary = eligible.get(0);
+            if (!allowReapply &&
+                prefs.getLastAppliedWallpaperId() == primary.id &&
+                target.value.equals(prefs.getLastAppliedTarget())) {
+                if (!allowNetwork) {
+                    // Local cache had no newer release; let WorkManager check Cloudflare Pages
+                    // for a newly published wallpaper without blocking the BroadcastReceiver.
+                    return new RunResult(
+                        false, false, true, "delegated_to_workmanager",
+                        primary.id, primary.title, target.value,
+                        prefs.getLastImageSource(), sourceTag, false, null
+                    );
+                }
+                prefs.recordSkipped(now, "skipped_duplicate", sourceTag, null);
+                precacheNextUpcoming(appContext, catalog.records, todayDateKey);
+                return new RunResult(
+                    false,
+                    false,
+                    false,
+                    "skipped_duplicate",
+                    primary.id,
+                    primary.title,
+                    target.value,
+                    prefs.getLastImageSource(),
+                    sourceTag,
+                    false,
+                    null
+                );
+            }
+
+            WallpaperService wallpaperService = new WallpaperService(appContext);
+            WallpaperCache cache = new WallpaperCache(appContext);
+
+            // Fast local-only path for AlarmManager BroadcastReceiver: never block on network I/O.
+            if (!allowNetwork) {
                 try {
-                    ApplyOutcome fallbackOutcome = applyRecordOfflineOnly(
+                    ApplyOutcome localOutcome = applyRecordOfflineOnly(
                         appContext,
                         wallpaperService,
                         cache,
-                        fallback,
+                        primary,
                         target
                     );
-                    if (fallbackOutcome != null) {
+                    if (localOutcome != null) {
                         prefs.recordSuccess(
                             now,
-                            fallback.id,
-                            fallback.title,
+                            primary.id,
+                            primary.title,
                             todayDateKey,
                             target.value,
-                            fallbackOutcome.imageSource
+                            localOutcome.imageSource,
+                            sourceTag
                         );
                         boolean notified = WallpaperNotificationHelper.notifyWallpaperUpdated(
                             appContext,
                             prefs,
-                            fallback,
+                            primary,
                             target,
                             todayDateKey,
                             isDevTest
@@ -182,65 +203,169 @@ public final class AutoWallpaperRunner {
                         return new RunResult(
                             true,
                             false,
+                            false,
                             "applied",
-                            fallback.id,
-                            fallback.title,
+                            primary.id,
+                            primary.title,
                             target.value,
-                            fallbackOutcome.imageSource,
+                            localOutcome.imageSource,
+                            sourceTag,
                             notified,
                             null
                         );
                     }
-                } catch (IOException ignored) {
-                    // Continue searching for a valid local fallback.
+                    // Primary image is not cached locally yet -> hand off download to WorkManager.
+                    return new RunResult(
+                        false, false, true, "delegated_to_workmanager",
+                        primary.id, primary.title, target.value, "none", sourceTag, false, null
+                    );
+                } catch (IOException | RuntimeException | OutOfMemoryError ignored) {
+                    return new RunResult(
+                        false, false, true, "delegated_to_workmanager",
+                        primary.id, primary.title, target.value, "none", sourceTag, false, null
+                    );
                 }
             }
 
-            String errMsg = primaryError.getMessage() != null
-                ? primaryError.getMessage()
-                : "Could not download or apply the wallpaper.";
-            prefs.recordFailure(now, errMsg);
-            return new RunResult(
-                false,
-                true,
-                "failed",
-                primary.id,
-                primary.title,
-                target.value,
-                "none",
-                false,
-                errMsg
-            );
-        } catch (SecurityException | UnsupportedOperationException | IllegalArgumentException error) {
-            String errMsg = error.getMessage() != null
-                ? error.getMessage()
-                : "Android prevented the wallpaper update.";
-            prefs.recordFailure(now, errMsg);
-            return new RunResult(
-                false,
-                false,
-                "failed",
-                primary.id,
-                primary.title,
-                target.value,
-                "none",
-                false,
-                errMsg
-            );
-        } catch (OutOfMemoryError error) {
-            String errMsg = "Not enough memory to apply the full-resolution wallpaper.";
-            prefs.recordFailure(now, errMsg);
-            return new RunResult(
-                false,
-                false,
-                "failed",
-                primary.id,
-                primary.title,
-                target.value,
-                "none",
-                false,
-                errMsg
-            );
+            // Full network-capable path (WorkManager fallback or Developer Test A manual run).
+            try {
+                ApplyOutcome outcome = applyRecord(appContext, wallpaperService, cache, primary, target);
+                prefs.recordSuccess(
+                    now,
+                    primary.id,
+                    primary.title,
+                    todayDateKey,
+                    target.value,
+                    outcome.imageSource,
+                    sourceTag
+                );
+                boolean notified = WallpaperNotificationHelper.notifyWallpaperUpdated(
+                    appContext,
+                    prefs,
+                    primary,
+                    target,
+                    todayDateKey,
+                    isDevTest
+                );
+                precacheNextUpcoming(appContext, catalog.records, todayDateKey);
+                return new RunResult(
+                    true,
+                    false,
+                    false,
+                    "applied",
+                    primary.id,
+                    primary.title,
+                    target.value,
+                    outcome.imageSource,
+                    sourceTag,
+                    notified,
+                    null
+                );
+            } catch (IOException primaryError) {
+                for (int i = 1; i < eligible.size(); i++) {
+                    NativeWallpaperFeed.Record fallback = eligible.get(i);
+                    if (!allowReapply &&
+                        prefs.getLastAppliedWallpaperId() == fallback.id &&
+                        target.value.equals(prefs.getLastAppliedTarget())) {
+                        continue;
+                    }
+                    try {
+                        ApplyOutcome fallbackOutcome = applyRecordOfflineOnly(
+                            appContext,
+                            wallpaperService,
+                            cache,
+                            fallback,
+                            target
+                        );
+                        if (fallbackOutcome != null) {
+                            prefs.recordSuccess(
+                                now,
+                                fallback.id,
+                                fallback.title,
+                                todayDateKey,
+                                target.value,
+                                fallbackOutcome.imageSource,
+                                sourceTag
+                            );
+                            boolean notified = WallpaperNotificationHelper.notifyWallpaperUpdated(
+                                appContext,
+                                prefs,
+                                fallback,
+                                target,
+                                todayDateKey,
+                                isDevTest
+                            );
+                            return new RunResult(
+                                true,
+                                false,
+                                false,
+                                "applied",
+                                fallback.id,
+                                fallback.title,
+                                target.value,
+                                fallbackOutcome.imageSource,
+                                sourceTag,
+                                notified,
+                                null
+                            );
+                        }
+                    } catch (IOException ignored) {
+                        // Continue searching for a valid local fallback.
+                    }
+                }
+
+                String errMsg = primaryError.getMessage() != null
+                    ? primaryError.getMessage()
+                    : "Could not download or apply the wallpaper.";
+                prefs.recordFailure(now, sourceTag, errMsg);
+                return new RunResult(
+                    false,
+                    true,
+                    false,
+                    "failed",
+                    primary.id,
+                    primary.title,
+                    target.value,
+                    "none",
+                    sourceTag,
+                    false,
+                    errMsg
+                );
+            } catch (SecurityException | UnsupportedOperationException | IllegalArgumentException error) {
+                String errMsg = error.getMessage() != null
+                    ? error.getMessage()
+                    : "Android prevented the wallpaper update.";
+                prefs.recordFailure(now, sourceTag, errMsg);
+                return new RunResult(
+                    false,
+                    false,
+                    false,
+                    "failed",
+                    primary.id,
+                    primary.title,
+                    target.value,
+                    "none",
+                    sourceTag,
+                    false,
+                    errMsg
+                );
+            } catch (OutOfMemoryError error) {
+                String errMsg = "Not enough memory to apply the full-resolution wallpaper.";
+                prefs.recordFailure(now, sourceTag, errMsg);
+                return new RunResult(
+                    false,
+                    false,
+                    false,
+                    "failed",
+                    primary.id,
+                    primary.title,
+                    target.value,
+                    "none",
+                    sourceTag,
+                    false,
+                    errMsg
+                );
+            }
         }
     }
 
@@ -311,10 +436,6 @@ public final class AutoWallpaperRunner {
         }
     }
 
-    /**
-     * Best-effort pre-cache of only the next 1 upcoming published wallpaper
-     * so tomorrow's scheduled update can still succeed during a network outage.
-     */
     private static void precacheNextUpcoming(
         Context context,
         List<NativeWallpaperFeed.Record> records,
@@ -333,7 +454,7 @@ public final class AutoWallpaperRunner {
                 cache.getOrDownloadWithSource(upcoming.imageUrl);
             }
         } catch (IOException ignored) {
-            // Best-effort only; never fail a completed update because pre-caching failed.
+            // Best-effort only.
         }
     }
 }

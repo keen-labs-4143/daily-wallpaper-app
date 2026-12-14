@@ -32,6 +32,7 @@ public final class AutoWallpaperPreferences {
     private static final String KEY_LAST_APPLIED_DATE_KEY = "last_applied_date_key";
     private static final String KEY_LAST_APPLIED_TARGET = "last_applied_target";
     private static final String KEY_LAST_IMAGE_SOURCE = "last_image_source";
+    private static final String KEY_LAST_EXECUTION_SOURCE = "last_execution_source";
     private static final String KEY_LAST_ERROR = "last_error";
 
     private static final String KEY_LAST_NOTIFIED_WALLPAPER_ID = "last_notified_wallpaper_id";
@@ -143,6 +144,10 @@ public final class AutoWallpaperPreferences {
         return prefs.getString(KEY_LAST_IMAGE_SOURCE, "none");
     }
 
+    public String getLastExecutionSource() {
+        return prefs.getString(KEY_LAST_EXECUTION_SOURCE, "none");
+    }
+
     public String getLastError() {
         return prefs.getString(KEY_LAST_ERROR, null);
     }
@@ -211,7 +216,8 @@ public final class AutoWallpaperPreferences {
         String wallpaperTitle,
         String dateKey,
         String targetValue,
-        String imageSource
+        String imageSource,
+        String executionSource
     ) {
         prefs.edit()
             .putLong(KEY_LAST_ATTEMPT_AT, timestampMs)
@@ -222,14 +228,16 @@ public final class AutoWallpaperPreferences {
             .putString(KEY_LAST_APPLIED_DATE_KEY, dateKey)
             .putString(KEY_LAST_APPLIED_TARGET, targetValue)
             .putString(KEY_LAST_IMAGE_SOURCE, imageSource)
+            .putString(KEY_LAST_EXECUTION_SOURCE, executionSource != null ? executionSource : "none")
             .remove(KEY_LAST_ERROR)
             .apply();
     }
 
-    public void recordSkipped(long timestampMs, String resultCode, String note) {
+    public void recordSkipped(long timestampMs, String resultCode, String executionSource, String note) {
         SharedPreferences.Editor editor = prefs.edit()
             .putLong(KEY_LAST_ATTEMPT_AT, timestampMs)
-            .putString(KEY_LAST_ATTEMPT_RESULT, resultCode);
+            .putString(KEY_LAST_ATTEMPT_RESULT, resultCode)
+            .putString(KEY_LAST_EXECUTION_SOURCE, executionSource != null ? executionSource : "none");
         if (note != null && !note.trim().isEmpty()) {
             editor.putString(KEY_LAST_ERROR, note.trim());
         } else {
@@ -238,10 +246,11 @@ public final class AutoWallpaperPreferences {
         editor.apply();
     }
 
-    public void recordFailure(long timestampMs, String errorMessage) {
+    public void recordFailure(long timestampMs, String executionSource, String errorMessage) {
         prefs.edit()
             .putLong(KEY_LAST_ATTEMPT_AT, timestampMs)
             .putString(KEY_LAST_ATTEMPT_RESULT, "failed")
+            .putString(KEY_LAST_EXECUTION_SOURCE, executionSource != null ? executionSource : "none")
             .putString(KEY_LAST_ERROR, errorMessage != null ? errorMessage : "Automatic wallpaper update failed.")
             .apply();
     }

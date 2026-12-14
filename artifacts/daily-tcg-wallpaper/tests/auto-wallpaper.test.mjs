@@ -314,6 +314,7 @@ test("Android native architecture enforces unique WorkManager jobs, offline supp
   assert.match(manifest, /RECEIVE_BOOT_COMPLETED/);
   assert.match(manifest, /POST_NOTIFICATIONS/);
   assert.match(manifest, /WallpaperScheduleReceiver/);
+  assert.match(manifest, /WallpaperAlarmReceiver/);
   assert.doesNotMatch(manifest, /SCHEDULE_EXACT_ALARM/);
   assert.doesNotMatch(manifest, /USE_EXACT_ALARM/);
   assert.doesNotMatch(manifest, /REQUEST_IGNORE_BATTERY_OPTIMIZATIONS/);
@@ -322,15 +323,26 @@ test("Android native architecture enforces unique WorkManager jobs, offline supp
     resolve(APP_ROOT, "android/app/src/main/java/com/dailytcgwallpaper/app/AutoWallpaperScheduler.java"),
     "utf8",
   );
+  assert.match(scheduler, /setAndAllowWhileIdle/);
+  assert.match(scheduler, /alarmManager\.cancel\(/, "must cancel scheduled alarms when disabled");
   assert.match(scheduler, /ExistingWorkPolicy\.REPLACE/);
   assert.match(scheduler, /PRODUCTION_WORK_NAME = "daily_wallpaper_auto_update"/);
   assert.match(scheduler, /DEV_TEST_WORK_NAME = "daily_wallpaper_dev_test_update"/);
+  assert.doesNotMatch(scheduler, /setExactAndAllowWhileIdle/, "must not use restricted exact alarms");
   assert.doesNotMatch(scheduler, /setRequiredNetworkType/, "offline cached updates must not require network constraint");
+
+  const alarmReceiver = readFileSync(
+    resolve(APP_ROOT, "android/app/src/main/java/com/dailytcgwallpaper/app/WallpaperAlarmReceiver.java"),
+    "utf8",
+  );
+  assert.match(alarmReceiver, /goAsync\(\)/, "receiver must stay lightweight and run off main thread");
+  assert.match(alarmReceiver, /enqueueWorkManagerFallback/, "receiver must delegate network/retries to WorkManager");
 
   const runner = readFileSync(
     resolve(APP_ROOT, "android/app/src/main/java/com/dailytcgwallpaper/app/AutoWallpaperRunner.java"),
     "utf8",
   );
+  assert.match(runner, /synchronized \(RUN_LOCK\)/, "must serialize alarm and WorkManager execution");
   assert.match(runner, /new WallpaperService\(/, "must reuse existing WallpaperService");
   assert.match(runner, /getCachedIfValid\(/, "must prefer cached full-res file offline");
   assert.match(runner, /precacheNextUpcoming\(/, "must pre-cache only next upcoming wallpaper");

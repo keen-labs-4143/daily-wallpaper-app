@@ -119,8 +119,8 @@ export default function DeveloperTools() {
       const result = await scheduleTestAutoWallpaper(testDelaySeconds, true);
       setAutoStatus(result.status);
       setMessage(
-        `Scheduled isolated WorkManager test in ~${result.delaySeconds}s (${formatPlannedUpdateTimestamp(result.scheduledFor)}). ` +
-          "Background or close the app now; Android may delay execution slightly."
+        `Scheduled isolated while-idle alarm test in ~${result.delaySeconds}s (${formatPlannedUpdateTimestamp(result.scheduledFor)}). ` +
+          "Swipe away the app and let the phone sleep; Android may still apply brief Doze batching (not exact-minute)."
       );
     } catch (error) {
       setMessage(`Could not schedule test job: ${error instanceof Error ? error.message : String(error)}`);
@@ -141,6 +141,13 @@ export default function DeveloperTools() {
     } finally {
       setAutoBusy(false);
     }
+  }
+
+  function formatExecutionSource(source: AutoWallpaperStatus["lastExecutionSource"]): string {
+    if (source === "alarm") return "Scheduled alarm (while-idle)";
+    if (source === "workmanager_fallback") return "WorkManager fallback";
+    if (source === "dev_manual") return "Developer manual run";
+    return "None";
   }
 
   function formatTimestamp(ms: number | null | undefined): string {
@@ -285,7 +292,7 @@ export default function DeveloperTools() {
         <section className="rounded-2xl bg-[#1c1c20] p-4 space-y-3" data-testid="phase10-dev-controls">
           <h2 className="font-semibold text-white">Background automatic updates (Phase 10)</h2>
           <p className="text-xs leading-relaxed text-white/50">
-            Executes the real native Android WorkManager / WallpaperService pipeline. Developer test jobs use an isolated unique work name and never duplicate production schedules.
+            Executes the real native Android AlarmManager (while-idle) + WorkManager fallback pipeline. Developer test alarms use an isolated request code and never duplicate production schedules.
           </p>
 
           <button
@@ -299,7 +306,7 @@ export default function DeveloperTools() {
 
           <div className="space-y-2 pt-1 border-t border-white/[0.06]">
             <label className="block text-xs text-white/55" htmlFor="dev-test-delay">
-              Test B · One-time WorkManager delay
+              Test B · One-time while-idle alarm delay
             </label>
             <div className="grid grid-cols-3 gap-2">
               {[15, 30, 60].map((seconds) => (
@@ -355,6 +362,7 @@ export default function DeveloperTools() {
                 ["Next planned update", autoStatus?.nextPlannedAt ? formatPlannedUpdateTimestamp(autoStatus.nextPlannedAt) : "Not scheduled"],
                 ["Last attempted", formatTimestamp(autoStatus?.lastAttemptAt)],
                 ["Last outcome", autoStatus?.lastAttemptResult ?? "never"],
+                ["Execution path", formatExecutionSource(autoStatus?.lastExecutionSource)],
                 ["Last successful", formatTimestamp(autoStatus?.lastSuccessAt)],
                 ["Wallpaper applied", autoStatus?.lastAppliedWallpaperId ? `#${autoStatus.lastAppliedWallpaperId} — ${autoStatus.lastAppliedWallpaperTitle ?? ""}` : "None"],
                 ["Image source", autoStatus?.lastImageSource ?? "none"],

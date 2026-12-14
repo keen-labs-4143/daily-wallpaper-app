@@ -29,6 +29,7 @@ export interface AutoWallpaperStatus {
   lastAppliedWallpaperTitle: string | null;
   lastAppliedTarget: WallpaperTarget | null;
   lastImageSource: "network" | "cache" | "bundled" | "none";
+  lastExecutionSource?: "alarm" | "workmanager_fallback" | "dev_manual" | "none";
   lastError: string | null;
 }
 
@@ -39,6 +40,7 @@ export interface AutoWallpaperRunResult {
   wallpaperTitle: string | null;
   target: WallpaperTarget | null;
   imageSource: "network" | "cache" | "bundled" | "none";
+  executionSource?: "alarm" | "workmanager_fallback" | "dev_manual" | "none";
   notificationSent: boolean;
   error: string | null;
   status: AutoWallpaperStatus;
